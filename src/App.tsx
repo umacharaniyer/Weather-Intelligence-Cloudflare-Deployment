@@ -34,13 +34,58 @@ export default function App() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/weather?city=${encodeURIComponent(cityQuery)}`);
-      if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || 'Failed to fetch weather');
+      // 1. Geocode locally on the client
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityQuery)}&count=1`;
+      const geoRes = await fetch(geoUrl);
+      if (!geoRes.ok) throw new Error('Failed to fetch location data');
+      const geoData = await geoRes.json();
+
+      if (!geoData.results || geoData.results.length === 0) {
+        throw new Error('City not found');
       }
-      const data = await res.json();
-      setWeatherData(data);
+
+      const location = geoData.results[0];
+      const lat = location.latitude;
+      const lon = location.longitude;
+      const cityName = location.name;
+      const country = location.country || '';
+
+      // 2. Fetch Weather locally on the client
+      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max&timezone=auto`;
+      const weatherRes = await fetch(weatherUrl);
+      if (!weatherRes.ok) throw new Error('Failed to fetch weather data');
+      const weatherDataObj = await weatherRes.json();
+
+      // 3. Fallback Heuristics for Planning Intel (No API key needed)
+      const maxRain = Math.max(...weatherDataObj.daily.precipitation_probability_max);
+      const maxTemp = Math.max(...weatherDataObj.daily.temperature_2m_max);
+      const maxUv = Math.max(...weatherDataObj.daily.uv_index_max);
+
+      let recommendations = `**General Outlook:** The week ahead in ${cityName} looks to reach up to ${Math.round(maxTemp)}°C.\n\n`;
+      if (maxRain > 50) {
+        recommendations += `- **Rain Alert:** High chance of precipitation (${maxRain}%). Don't forget an umbrella or rain jacket.\n`;
+      } else {
+        recommendations += `- **Dry Conditions:** Low chance of rain this week.\n`;
+      }
+      
+      if (maxTemp < 10) {
+        recommendations += `- **Cold Weather:** Temperatures will be quite cold. Layer up warmly!\n`;
+      } else if (maxTemp > 25) {
+         recommendations += `- **Warm Weather:** It's going to be warm. Stay hydrated.\n`;
+      } else {
+         recommendations += `- **Mild Weather:** Comfortable temperatures expected.\n`;
+      }
+
+      if (maxUv >= 6) {
+        recommendations += `- **Sun Protection:** High UV index expected. Sunscreen is recommended.\n`;
+      }
+
+      setWeatherData({
+        city: cityName,
+        country,
+        weather: weatherDataObj,
+        recommendations
+      });
     } catch (err: any) {
       setError(err.message || 'An error occurred while fetching weather.');
       setWeatherData(null);
